@@ -24,7 +24,6 @@ jobs:
           java-version: '17'
 
       - name: Locate Android SDK
-        shell: bash
         run: |
           echo "ANDROID_HOME=${ANDROID_HOME:-/usr/local/lib/android/sdk}" >> "$GITHUB_ENV"
           echo "ANDROID_SDK_ROOT=${ANDROID_HOME:-/usr/local/lib/android/sdk}" >> "$GITHUB_ENV"
@@ -32,20 +31,15 @@ jobs:
       - name: Find SDK Manager
         shell: bash
         run: |
-          SDK="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          SDK=$(find "$ANDROID_HOME/cmdline-tools" \
+            -type f -name sdkmanager 2>/dev/null | head -n 1)
 
-          if [ ! -f "$SDK" ]; then
-            SDK=$(find "$ANDROID_HOME/cmdline-tools" \
-              -type f -name sdkmanager 2>/dev/null | head -n 1)
-          fi
-
-          if [ -z "$SDK" ] || [ ! -f "$SDK" ]; then
+          if [ -z "$SDK" ]; then
             echo "ERROR: sdkmanager not found"
             exit 1
           fi
 
           echo "SDKMANAGER=$SDK" >> "$GITHUB_ENV"
-          echo "Found: $SDK"
 
       - name: Accept Android Licenses
         shell: bash
@@ -53,7 +47,6 @@ jobs:
           yes | "$SDKMANAGER" --sdk_root="$ANDROID_HOME" --licenses || true
 
       - name: Install Android SDK
-        shell: bash
         run: |
           "$SDKMANAGER" --sdk_root="$ANDROID_HOME" --install \
             "platform-tools" \
@@ -65,52 +58,63 @@ jobs:
         with:
           gradle-version: '8.9'
 
+      - name: Extract Project ZIP
+        shell: bash
+        run: |
+          set -e
+
+          mkdir -p extracted
+
+          ZIP=$(find . -maxdepth 3 -type f \
+            -iname "*.zip" \
+            -not -path "./extracted/*" | head -n 1)
+
+          if [ -z "$ZIP" ]; then
+            echo "ERROR: No ZIP file found!"
+            exit 1
+          fi
+
+          echo "Extracting: $ZIP"
+          unzip -o "$ZIP" -d extracted
+
+          echo "===== EXTRACTED FILES ====="
+          find extracted -type f | head -200
+
       - name: Locate Android Project
         shell: bash
         run: |
-          echo "Searching project..."
+          set -e
 
-          PROJECT_FILE=$(find . -type f \
+          PROJECT_FILE=$(find extracted -type f \
             \( -name settings.gradle -o -name settings.gradle.kts \) \
-            -not -path "*/.gradle/*" | head -n 1)
+            | head -n 1)
 
           if [ -z "$PROJECT_FILE" ]; then
-            echo "ERROR: settings.gradle not found"
-            find . -maxdepth 5 -type f
+            echo "ERROR: settings.gradle not found inside ZIP"
             exit 1
           fi
 
           PROJECT_DIR=$(dirname "$PROJECT_FILE")
-          echo "Project directory: $PROJECT_DIR"
+
           echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+          echo "Project found: $PROJECT_DIR"
 
-          cd "$PROJECT_DIR"
-
-          for FILE in build.gradle app/build.gradle app/src/main/AndroidManifest.xml; do
-            if [ -f "$FILE" ]; then
-              echo "FOUND: $FILE"
-            else
-              echo "MISSING: $FILE"
-              exit 1
-            fi
-          done
-
-          find app/src/main -type f
+          test -f "$PROJECT_DIR/build.gradle"
+          test -f "$PROJECT_DIR/app/build.gradle"
+          test -f "$PROJECT_DIR/app/src/main/AndroidManifest.xml"
 
       - name: Build MR ROBOT OS APK
-        shell: bash
         run: |
           gradle --no-daemon \
             -p "$PROJECT_DIR" \
             assembleDebug --stacktrace
 
       - name: Verify APK
-        shell: bash
         run: |
           APK="$PROJECT_DIR/app/build/outputs/apk/debug/app-debug.apk"
 
           if [ ! -f "$APK" ]; then
-            echo "ERROR: APK was not generated"
+            echo "ERROR: APK was not generated!"
             exit 1
           fi
 
